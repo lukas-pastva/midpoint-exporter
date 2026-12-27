@@ -179,6 +179,9 @@ func (c *Client) Do(ctx context.Context, collector, method, path string, body an
 	}
 	answer, err := c.http.Do(request)
 	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err() // cancelled by the exporter, not a failure of midPoint
+		}
 		c.onRequest(collector, "error")
 		failure := fmt.Errorf("%w: %v", ErrUnreachable, sanitize(err))
 		c.mu.Lock()

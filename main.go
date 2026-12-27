@@ -294,6 +294,9 @@ func newApp(config *Config, logger *slog.Logger) (*App, error) {
 func (a *App) round(ctx context.Context) {
 	a.client.BeginRound()
 	a.runner.RunDue(ctx)
+	if ctx.Err() != nil {
+		return // interrupted by shutdown: half a round is not worth pushing
+	}
 	if a.writer != nil {
 		a.writer.Snapshot(time.Now())
 	}

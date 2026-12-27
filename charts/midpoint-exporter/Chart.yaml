@@ -2,8 +2,8 @@ apiVersion: v2
 name: midpoint-exporter
 description: Prometheus exporter for midPoint, the open source identity governance platform. Pull (scrape) and push (remote write).
 type: application
-version: 0.1.0
-appVersion: "0.1.0"
+version: 0.1.1
+appVersion: "0.1.1"
 home: https://github.com/lukas-pastva/midpoint-exporter
 sources:
   - https://github.com/lukas-pastva/midpoint-exporter

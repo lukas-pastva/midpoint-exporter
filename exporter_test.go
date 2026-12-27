@@ -508,6 +508,33 @@ func TestWrongPasswordStopsAuthenticatedRequests(t *testing.T) {
 	})
 }
 
+// A round interrupted by shutdown changes nothing: no series dropped, no failure reported and
+// nothing pushed. Otherwise every restart of the exporter would look like an outage of midPoint.
+func TestShutdownInTheMiddleOfARound(t *testing.T) {
+	sink := &receiver{}
+	server := httptest.NewServer(sink.handler())
+	defer server.Close()
+	app, _ := testApp(t, newFake(), "-remote-write.url", server.URL)
+	now := time.Now()
+	app.runner.now = func() time.Time { return now }
+	app.round(context.Background())
+	queued := len(app.writer.queue)
+
+	now = now.Add(10 * time.Minute)
+	cancelled, cancel := context.WithCancel(context.Background())
+	cancel()
+	app.round(cancelled)
+	expect(t, gathered(t, app), map[string]float64{
+		`midpoint_up`:                    1,
+		`midpoint_objects{type="users"}`: 250,
+		`midpoint_exporter_collector_success{collector="probe"}`: 1,
+		`midpoint_exporter_collector_success{collector="tasks"}`: 1,
+	})
+	if len(app.writer.queue) != queued {
+		t.Errorf("an interrupted round was queued for pushing: %d entries, want %d", len(app.writer.queue), queued)
+	}
+}
+
 type failingTransport struct{ attempts int }
 
 func (f *failingTransport) RoundTrip(*http.Request) (*http.Response, error) {

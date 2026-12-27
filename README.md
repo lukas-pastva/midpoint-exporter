@@ -89,7 +89,7 @@ A container image for amd64 and arm64 is at `ghcr.io/lukas-pastva/midpoint-expor
 
 ```bash
 docker run -p 9740:9740 -e MIDPOINT_URL -e MIDPOINT_USERNAME -e MIDPOINT_PASSWORD \
-    ghcr.io/lukas-pastva/midpoint-exporter:0.1.0
+    ghcr.io/lukas-pastva/midpoint-exporter:0.1.1
 ```
 
 In Kubernetes, with the chart in this repository:

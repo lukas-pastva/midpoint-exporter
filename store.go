@@ -226,6 +226,12 @@ func (r *Runner) RunDue(ctx context.Context) {
 		job.next = now.Add(job.every - time.Second)
 		name := job.collector.Name()
 		samples, err := job.collector.Collect(ctx)
+		if ctx.Err() != nil {
+			// The exporter is shutting down. What this collector returned says nothing about
+			// midPoint: keep the last state, and let the collector run again next time.
+			job.next = now
+			return
+		}
 		r.metrics.duration.WithLabelValues(name).Set(r.now().Sub(now).Seconds())
 		if err != nil {
 			// A collector may return what it managed to read together with the error.
