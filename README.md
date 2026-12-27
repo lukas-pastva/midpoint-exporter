@@ -45,7 +45,7 @@ each one.
 | `nodes` | `midpoint_node_info`, `midpoint_node_up`, `midpoint_node_scheduler_running`, `midpoint_node_error`, `midpoint_node_last_check_in_timestamp_seconds` (all by `node`) | `/ws/rest/nodes` |
 | `resources` | `midpoint_resource_up`, `midpoint_resource_availability{status}`, `midpoint_resource_maintenance`, `midpoint_resource_availability_change_timestamp_seconds` (all by `resource`) | `/ws/rest/resources?options=noFetch` |
 | `tasks` | `midpoint_tasks{execution_state}`; for every open root task (by `task`): `midpoint_task_execution_state{state}`, `midpoint_task_last_run_result{result}`, `midpoint_task_last_run_start_timestamp_seconds`, `..._finish_timestamp_seconds`, `..._duration_seconds`, `midpoint_task_progress`, `midpoint_task_items{outcome}`, `midpoint_task_recurring`, `midpoint_task_schedule_interval_seconds` | `/ws/rest/tasks/search` |
-| `inventory` | `midpoint_objects{type}`, `midpoint_users{status}`, `midpoint_shadows{resource,kind}`, `midpoint_shadows_dead{resource,kind}`, `midpoint_shadows_by_situation{resource,kind,situation}`, `midpoint_cases_open`, `midpoint_work_items_open`, `midpoint_work_item_oldest_open_timestamp_seconds`, `midpoint_certification_campaigns{state}` | searches that return a count (`X-Total-Count`), every 5 minutes |
+| `inventory` | `midpoint_objects{type}`, `midpoint_users{status}`, `midpoint_shadows{resource,kind,intent}`, `midpoint_shadows_dead{...}`, `midpoint_shadows_by_situation{...,situation}`, `midpoint_cases_open`, `midpoint_work_items_open`, `midpoint_work_item_oldest_open_timestamp_seconds`, `midpoint_certification_campaigns{state}` | searches that return a count (`X-Total-Count`), every 5 minutes |
 | (the exporter itself) | `midpoint_exporter_collector_success{collector}`, `..._duration_seconds`, `..._last_success_timestamp_seconds`, `midpoint_exporter_http_requests_total{collector,code}`, `midpoint_exporter_authentication_paused`, `..._authentication_failures_total`, `midpoint_exporter_remote_write_*` | |
 
 A few things to know when reading them:
@@ -60,6 +60,10 @@ A few things to know when reading them:
 - **Resource status is what midPoint last saw.** midPoint updates it when it uses or tests a
   resource, not on a schedule; the exporter never makes midPoint contact a resource.
 - **Task item counters are per run**, so they are gauges. `rate()` on them is meaningless.
+- **Shadows are counted per object type of a resource**: kind and intent, such as
+  `account/default` or `entitlement/group`. Shadows midPoint could not classify are not in the
+  numbers. Counting never contacts the resource (`noFetch`); it costs one search per object type
+  plus six for every one that is not empty, each `inventory.interval`.
 
 ## Running it
 
@@ -139,7 +143,7 @@ from a flag.
 | `-actuator.prefix` | `ACTUATOR_PREFIX` | `midpoint_` | |
 | `-tasks.limit` | `TASKS_LIMIT` | `200` | Open root tasks exported one by one |
 | `-inventory.types` | `INVENTORY_TYPES` | `users,roles,orgs,services,archetypes,resources,cases,accessCertificationCampaigns` | REST names |
-| `-inventory.shadow-kinds` | `INVENTORY_SHADOW_KINDS` | `account,entitlement` | |
+| `-inventory.shadow-kinds` | `INVENTORY_SHADOW_KINDS` | `account,entitlement,generic` | Object types of other kinds are not counted |
 | `-web.listen-address` | `LISTEN_ADDRESS` | `:9740` | Empty: no listener |
 | `-web.self-metrics` | `SELF_METRICS` | `false` | Go runtime metrics of the exporter |
 | `-remote-write.url` | `REMOTE_WRITE_URL` | | Empty: no pushing |
@@ -161,7 +165,7 @@ for `POST /ws/rest/roles`) is a read-only role with exactly what the exporter us
 - REST: `getSelf`, `getObjects`, `searchObjects`;
 - read of the *items* the metrics are made of, type by type. Of a user that is the name and the
   activation status, of a shadow the resource, kind, situation and the dead flag, of a resource
-  the name and the operational state. The role does not open the connector configuration of
+  the name, the operational state and the kind and intent of its object types. The role does not open the connector configuration of
   resources (it holds credentials), the node secret, account attributes or personal data.
 
 Import the role, create a user, assign the role, set a password.
@@ -183,13 +187,14 @@ Two things about that user are worth knowing before the first night shift:
 
 | Check | Result |
 |---|---|
-| Unit tests (`go test -race ./...`): a stand-in midPoint with answers copied from 4.11.2, and a remote write receiver that decodes what it gets | 11 tests pass. They cover every collector, the quirks of midPoint's JSON, the pause after a `401`, a midPoint that is down, remote write encoding, external labels, staleness markers, retry, rejection and the bounded queue |
-| The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`; a node comes back without its secret and a resource without its configuration; a change, a raw read and the system configuration answer `403` |
+| Unit tests (`go test -race ./...`): a stand-in midPoint with answers copied from 4.11.2, and a remote write receiver that decodes what it gets | 13 tests pass. They cover every collector, the quirks of midPoint's JSON, the pause after a `401`, a midPoint that is down, object types of resources, remote write encoding, external labels, staleness markers, retry, rejection and the bounded queue |
+| The exporter, pull mode, against the public demo of midPoint (4.11.2, three resources, as its administrator) | Every collector succeeds, about 380 series, no request refused. A round takes midPoint about 60 requests and under 2 seconds; counting objects adds about 60 more every five minutes |
+| The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`. A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
 | The Helm chart | `helm lint` and `helm template` |
 
-Not tested yet: the exporter running against a real midPoint, the actuator part of the role with a
-real login (impersonation works for REST only), push against a real receiver, midPoint versions
-other than 4.11.2, a cluster of several nodes.
+Not tested: the actuator part of the role with a real login (impersonation works for REST only),
+midPoint versions other than 4.11.2, a cluster of several nodes, and push against Grafana Mimir,
+VictoriaMetrics or Thanos.
 
 ## Others who did this before
 

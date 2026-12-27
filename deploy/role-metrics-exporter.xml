@@ -57,6 +57,9 @@
         <item>administrativeOperationalState</item>
         <item>abstract</item>
         <item>template</item>
+        <!-- which object types (account/default, entitlement/group, ...) the resource has, to count their shadows -->
+        <item>schemaHandling/objectType/kind</item>
+        <item>schemaHandling/objectType/intent</item>
     </authorization>
     <authorization>
         <name>read-tasks</name>

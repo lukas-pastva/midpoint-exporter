@@ -277,6 +277,22 @@ func (c *Client) search(ctx context.Context, collector, restType, filter string,
 	return answer, nil
 }
 
+// StatusError is an answer with an unexpected status. Body is what midPoint sent, for the callers
+// that need to tell one failure from another.
+type StatusError struct {
+	Path    string
+	Status  int
+	Message string
+	Body    string
+}
+
+func (e *StatusError) Error() string {
+	if e.Message != "" {
+		return fmt.Sprintf("%s answered %d: %s", e.Path, e.Status, e.Message)
+	}
+	return fmt.Sprintf("%s answered %d", e.Path, e.Status)
+}
+
 // statusError describes an answer with an unexpected status, with midPoint's own message when
 // the body carries one.
 func statusError(path string, answer *Response) error {
@@ -290,10 +306,7 @@ func statusError(path string, answer *Response) error {
 	if answer.Status >= 300 && answer.Status < 400 {
 		message = "redirected to " + answer.Header.Get("Location") + " (a login page in front of midPoint?)"
 	}
-	if message != "" {
-		return fmt.Errorf("%s answered %d: %s", path, answer.Status, message)
-	}
-	return fmt.Errorf("%s answered %d", path, answer.Status)
+	return &StatusError{Path: path, Status: answer.Status, Message: message, Body: string(answer.Body)}
 }
 
 // objectList unwraps the list midPoint returns from a search or a collection GET:

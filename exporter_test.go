@@ -28,9 +28,14 @@ type fakeMidpoint struct {
 	password      string
 	authenticated int // requests that carried credentials
 	paths         []string
+	searches      []string       // "type|filter" of every search
 	counts        map[string]int // "type|filter" -> X-Total-Count
 	denyCampaigns bool
 }
+
+// The kinds the resources of the stand-in have an object type for. r3 does not show its schema
+// handling, as for a user who may read only a few items of a resource.
+var fakeKinds = map[string]string{"r1": "account entitlement generic", "r2": "account", "r3": "account"}
 
 const (
 	testUser     = "exporter"
@@ -78,8 +83,10 @@ func (f *fakeMidpoint) handler() http.Handler {
 			}
 			// 250: midPoint 4.11 answers the resource list with "partial error" for a restricted user
 			reply(250, `{"object":{"@type":"c:ObjectListType","object":[
-				{"oid":"r1","name":{"orig":"OpenLDAP","norm":"openldap"},"operationalState":{"lastAvailabilityStatus":"up","timestamp":"2026-12-23T10:51:41.285Z"}},
-				{"oid":"r2","name":"HR feed","operationalState":{"lastAvailabilityStatus":"down","timestamp":"2026-12-26T08:00:00Z"},"administrativeOperationalState":{"administrativeAvailabilityStatus":"maintenance"}},
+				{"oid":"r1","name":{"orig":"OpenLDAP","norm":"openldap"},"operationalState":{"lastAvailabilityStatus":"up","timestamp":"2026-12-23T10:51:41.285Z"},
+				 "schemaHandling":{"objectType":[{"@id":1,"kind":"account","intent":"default"},{"@id":2,"kind":"entitlement","intent":"group"},{"@id":3,"kind":"generic","intent":"ou"}]}},
+				{"oid":"r2","name":"HR feed","operationalState":{"lastAvailabilityStatus":"down","timestamp":"2026-12-26T08:00:00Z"},"administrativeOperationalState":{"administrativeAvailabilityStatus":"maintenance"},
+				 "schemaHandling":{"objectType":{"@id":1,"intent":"default"}}},
 				{"oid":"r3","name":"Never used"},
 				{"oid":"r4","name":"LDAP template","template":true}]}}`)
 		case strings.HasSuffix(path, "/search") && r.Method == http.MethodPost:
@@ -119,9 +126,21 @@ func (f *fakeMidpoint) search(w http.ResponseWriter, r *http.Request, restType s
 	}
 	_ = json.NewDecoder(r.Body).Decode(&body)
 	filter := body.Query.Filter.Text
+	f.searches = append(f.searches, restType+"|"+filter)
 	if restType == "shadows" && (!strings.Contains(filter, "resourceRef") || r.URL.Query().Get("options") != "noFetch") {
 		reply(500, `{"object":{"@type":"c:OperationResultType","message":"Resource not defined in a search query: null"}}`)
 		return
+	}
+	if restType == "shadows" {
+		// what 4.11.2 answers for a kind the resource has no object type for
+		for oid, kinds := range fakeKinds {
+			for _, kind := range []string{"account", "entitlement", "generic"} {
+				if strings.Contains(filter, `oid = "`+oid+`"`) && strings.Contains(filter, `kind = "`+kind+`"`) && !strings.Contains(kinds, kind) {
+					reply(502, `{"@ns":"x","object":{"@type":"c:OperationResultType","operation":"searchObjects","status":"fatal_error","message":"Couldn't search objects in provisioning","partialResults":{"operation":"search","status":"fatal_error","message":"No object type definition for `+strings.ToUpper(kind)+`/null in resource:`+oid+`"}}}`)
+					return
+				}
+			}
+		}
 	}
 	if restType == "accessCertificationCampaigns" && f.denyCampaigns {
 		reply(403, `{"object":{"@type":"c:OperationResultType","message":"Access denied"}}`)
@@ -157,16 +176,17 @@ func (f *fakeMidpoint) search(w http.ResponseWriter, r *http.Request, restType s
 func newFake() *fakeMidpoint {
 	return &fakeMidpoint{password: testPassword, counts: map[string]int{
 		"users|": 250, "roles|": 40, "cases|": 7,
-		`users|activation/effectiveStatus = "enabled"`:                                                             240,
-		`users|activation/effectiveStatus = "disabled"`:                                                            10,
-		`tasks|executionState = "runnable"`:                                                                        5,
-		`tasks|executionState = "suspended"`:                                                                       1,
-		`tasks|executionState = "closed"`:                                                                          300,
-		`cases|state = "open"`:                                                                                     1,
-		`shadows|resourceRef matches (oid = "r1") and kind = "account"`:                                            200,
-		`shadows|resourceRef matches (oid = "r1") and kind = "account" and dead = true`:                            4,
-		`shadows|resourceRef matches (oid = "r1") and kind = "account" and synchronizationSituation = "linked"`:    190,
-		`shadows|resourceRef matches (oid = "r1") and kind = "account" and synchronizationSituation = "unmatched"`: 6,
+		`users|activation/effectiveStatus = "enabled"`:                                         240,
+		`users|activation/effectiveStatus = "disabled"`:                                        10,
+		`tasks|executionState = "runnable"`:                                                    5,
+		`tasks|executionState = "suspended"`:                                                   1,
+		`tasks|executionState = "closed"`:                                                      300,
+		`cases|state = "open"`:                                                                 1,
+		`shadows|resourceRef matches (oid = "r1") and kind = "account" and intent = "default"`: 200,
+		`shadows|resourceRef matches (oid = "r1") and kind = "account" and intent = "default" and dead = true`:                            4,
+		`shadows|resourceRef matches (oid = "r1") and kind = "account" and intent = "default" and synchronizationSituation = "linked"`:    190,
+		`shadows|resourceRef matches (oid = "r1") and kind = "account" and intent = "default" and synchronizationSituation = "unmatched"`: 6,
+		`shadows|resourceRef matches (oid = "r1") and kind = "entitlement" and intent = "group"`:                                          12,
 	}}
 }
 
@@ -176,7 +196,7 @@ func testApp(t *testing.T, fake *fakeMidpoint, extra ...string) (*App, *httptest
 	t.Cleanup(server.Close)
 	t.Setenv("MIDPOINT_PASSWORD", testPassword)
 	arguments := append([]string{"-midpoint.url", server.URL + "/midpoint", "-midpoint.username", testUser,
-		"-inventory.types", "users,roles", "-inventory.shadow-kinds", "account"}, extra...)
+		"-inventory.types", "users,roles"}, extra...)
 	config, err := parseConfig(arguments)
 	if err != nil {
 		t.Fatal(err)
@@ -287,23 +307,26 @@ func TestRoundReadsEverything(t *testing.T) {
 		`midpoint_task_execution_state{state="suspended",task="Recompute all users"}`:       1,
 		`midpoint_tasks_list_truncated`:                                                     0,
 		// inventory
-		`midpoint_objects{type="users"}`:                                                          250,
-		`midpoint_objects{type="roles"}`:                                                          40,
-		`midpoint_users{status="enabled"}`:                                                        240,
-		`midpoint_users{status="disabled"}`:                                                       10,
-		`midpoint_users{status="archived"}`:                                                       0,
-		`midpoint_shadows{kind="account",resource="OpenLDAP"}`:                                    200,
-		`midpoint_shadows_dead{kind="account",resource="OpenLDAP"}`:                               4,
-		`midpoint_shadows_by_situation{kind="account",resource="OpenLDAP",situation="linked"}`:    190,
-		`midpoint_shadows_by_situation{kind="account",resource="OpenLDAP",situation="unmatched"}`: 6,
-		`midpoint_shadows_by_situation{kind="account",resource="OpenLDAP",situation="disputed"}`:  0,
-		`midpoint_shadows{kind="account",resource="HR feed"}`:                                     0,
-		`midpoint_cases_open`:                                                                     1,
-		`midpoint_work_items_open`:                                                                2,
-		`midpoint_work_item_oldest_open_timestamp_seconds`:                                        1797760800,
-		`midpoint_certification_campaigns{state="inReviewStage"}`:                                 1,
-		`midpoint_certification_campaigns{state="closed"}`:                                        1,
-		`midpoint_certification_campaigns{state="created"}`:                                       0,
+		`midpoint_objects{type="users"}`:                                                                           250,
+		`midpoint_objects{type="roles"}`:                                                                           40,
+		`midpoint_users{status="enabled"}`:                                                                         240,
+		`midpoint_users{status="disabled"}`:                                                                        10,
+		`midpoint_users{status="archived"}`:                                                                        0,
+		`midpoint_shadows{intent="default",kind="account",resource="OpenLDAP"}`:                                    200,
+		`midpoint_shadows_dead{intent="default",kind="account",resource="OpenLDAP"}`:                               4,
+		`midpoint_shadows_by_situation{intent="default",kind="account",resource="OpenLDAP",situation="linked"}`:    190,
+		`midpoint_shadows_by_situation{intent="default",kind="account",resource="OpenLDAP",situation="unmatched"}`: 6,
+		`midpoint_shadows_by_situation{intent="default",kind="account",resource="OpenLDAP",situation="disputed"}`:  0,
+		`midpoint_shadows{intent="default",kind="account",resource="HR feed"}`:                                     0,
+		`midpoint_shadows{intent="group",kind="entitlement",resource="OpenLDAP"}`:                                  12,
+		`midpoint_shadows{intent="ou",kind="generic",resource="OpenLDAP"}`:                                         0,
+		`midpoint_shadows{intent="",kind="account",resource="Never used"}`:                                         0,
+		`midpoint_cases_open`:                                     1,
+		`midpoint_work_items_open`:                                2,
+		`midpoint_work_item_oldest_open_timestamp_seconds`:        1797760800,
+		`midpoint_certification_campaigns{state="inReviewStage"}`: 1,
+		`midpoint_certification_campaigns{state="closed"}`:        1,
+		`midpoint_certification_campaigns{state="created"}`:       0,
 		// the exporter about itself
 		`midpoint_exporter_collector_success{collector="inventory"}`: 1,
 		`midpoint_exporter_collector_success{collector="actuator"}`:  1,
@@ -362,6 +385,81 @@ func TestPartialInventoryIsKept(t *testing.T) {
 	if _, present := got[`midpoint_certification_campaigns{state="closed"}`]; present {
 		t.Error("campaigns exported although midPoint denied them")
 	}
+}
+
+func TestObjectTypesOfAResource(t *testing.T) {
+	var resource map[string]any
+	// as 4.11.2 shows a resource to a user who may read only the kind and the intent
+	document := `{"schemaHandling":{"objectType":[{"@ns":"x","@id":2},{"@id":3,"intent":"admin"},{"@id":4,"kind":"entitlement"},{"@id":5,"kind":"generic","intent":"ou"},{"@id":6,"kind":"account","intent":"default"}]}}`
+	if err := json.Unmarshal([]byte(document), &resource); err != nil {
+		t.Fatal(err)
+	}
+	types, known := definedTypes(resource)
+	want := []objectType{{"account", "default"}, {"account", "admin"}, {"entitlement", "default"}, {"generic", "ou"}}
+	if !known || fmt.Sprint(types) != fmt.Sprint(want) {
+		t.Errorf("object types %v (known %v), want %v", types, known, want)
+	}
+	if _, known := definedTypes(map[string]any{"name": "hidden"}); known {
+		t.Error("a resource without schemaHandling reported as known")
+	}
+	if got := quoted(`a"b\c`); got != `"a\"b\\c"` {
+		t.Errorf("quoted: %s", got)
+	}
+}
+
+func (f *fakeMidpoint) asked(search string) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	count := 0
+	for _, sent := range f.searches {
+		if sent == search {
+			count++
+		}
+	}
+	return count
+}
+
+// A resource is asked only for the kinds it has an object type for. One that does not show its
+// object types is asked for all of them, and believed for an hour when it says it has none:
+// every such question is an error in midPoint's log.
+func TestShadowKindsFollowTheResource(t *testing.T) {
+	fake := newFake()
+	app, _ := testApp(t, fake)
+	now := time.Now()
+	app.runner.now = func() time.Time { return now }
+	inventory := app.runner.jobs[len(app.runner.jobs)-1].collector.(*inventoryCollector)
+	inventory.now = func() time.Time { return now }
+
+	const (
+		hrEntitlements    = `shadows|resourceRef matches (oid = "r2") and kind = "entitlement"`
+		neverEntitlements = `shadows|resourceRef matches (oid = "r3") and kind = "entitlement"`
+	)
+	app.round(context.Background())
+	got := gathered(t, app)
+	expect(t, got, map[string]float64{`midpoint_exporter_collector_success{collector="inventory"}`: 1})
+	for name := range got {
+		if strings.HasPrefix(name, "midpoint_shadows") && strings.Contains(name, `kind="entitlement"`) && !strings.Contains(name, "OpenLDAP") {
+			t.Errorf("%s exported for a resource without entitlements", name)
+		}
+	}
+	if fake.asked(hrEntitlements) != 0 {
+		t.Error("asked for a kind the resource says it does not have")
+	}
+	if fake.asked(neverEntitlements) != 1 {
+		t.Errorf("a resource that hides its object types was asked %d times, want 1", fake.asked(neverEntitlements))
+	}
+
+	now = now.Add(10 * time.Minute)
+	app.round(context.Background())
+	if fake.asked(neverEntitlements) != 1 {
+		t.Error("the refused kind was asked again ten minutes later")
+	}
+	now = now.Add(time.Hour)
+	app.round(context.Background())
+	if fake.asked(neverEntitlements) != 2 {
+		t.Error("the refused kind was not asked again after an hour")
+	}
+	expect(t, gathered(t, app), map[string]float64{`midpoint_exporter_collector_success{collector="inventory"}`: 1})
 }
 
 // A wrong password must cost midPoint one failed login, not one per request and round: midPoint

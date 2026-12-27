@@ -69,7 +69,9 @@
           "operationalState",
           "administrativeOperationalState",
           "abstract",
-          "template"
+          "template",
+          "schemaHandling/objectType/kind",
+          "schemaHandling/objectType/intent"
         ]
       },
       {

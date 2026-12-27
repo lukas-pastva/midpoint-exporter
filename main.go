@@ -137,7 +137,7 @@ func parseConfig(arguments []string) (*Config, error) {
 	flags.StringVar(&config.ActuatorPrefix, "actuator.prefix", env("ACTUATOR_PREFIX", "midpoint_"), "Prefix of the metrics made from Micrometer meters. [ACTUATOR_PREFIX]")
 	flags.IntVar(&config.TasksLimit, "tasks.limit", envInt("TASKS_LIMIT", 200), "Most open root tasks to export one by one. [TASKS_LIMIT]")
 	flags.StringVar(&types, "inventory.types", env("INVENTORY_TYPES", "users,roles,orgs,services,archetypes,resources,cases,accessCertificationCampaigns"), "Object types to count, by REST name. [INVENTORY_TYPES]")
-	flags.StringVar(&kinds, "inventory.shadow-kinds", env("INVENTORY_SHADOW_KINDS", "account,entitlement"), "Shadow kinds to count for every resource. [INVENTORY_SHADOW_KINDS]")
+	flags.StringVar(&kinds, "inventory.shadow-kinds", env("INVENTORY_SHADOW_KINDS", "account,entitlement,generic"), "Shadow kinds to count, for the resources that have an object type of that kind. [INVENTORY_SHADOW_KINDS]")
 
 	flags.StringVar(&config.ListenAddress, "web.listen-address", env("LISTEN_ADDRESS", ":9740"), "Address of /metrics. Empty disables the listener (push only). [LISTEN_ADDRESS]")
 	flags.BoolVar(&config.SelfMetrics, "web.self-metrics", envBool("SELF_METRICS"), "Also export the Go runtime and process metrics of the exporter itself. [SELF_METRICS]")
@@ -270,7 +270,7 @@ func newApp(config *Config, logger *slog.Logger) (*App, error) {
 		"nodes":     {nodeCollector{client}, config.Interval},
 		"resources": {resourceCollector{client}, config.Interval},
 		"tasks":     {taskCollector{client: client, limit: config.TasksLimit}, config.Interval},
-		"inventory": {inventoryCollector{client: client, types: config.InventoryTypes, shadowKinds: config.ShadowKinds}, config.InventoryInterval},
+		"inventory": {newInventoryCollector(client, config.InventoryTypes, config.ShadowKinds), config.InventoryInterval},
 	}
 	for _, name := range allCollectors { // fixed order: the probe goes first and finds a bad password with one request
 		if contains(config.Collectors, name) {

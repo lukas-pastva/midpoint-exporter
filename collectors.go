@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -132,6 +134,39 @@ func resources(ctx context.Context, client *Client, collector string) ([]map[str
 	return usable, nil
 }
 
+// objectType is the kind and intent of one object type of a resource, such as account/default or
+// entitlement/group. A shadow belongs to one of them.
+type objectType struct{ kind, intent string }
+
+// definedTypes returns the object types of the resource, and false when the resource does not
+// show its schema handling: the exporter's user may be allowed to read only a few items of it.
+func definedTypes(resource map[string]any) ([]objectType, bool) {
+	handling, ok := resource["schemaHandling"].(map[string]any)
+	if !ok {
+		return nil, false
+	}
+	var (
+		types []objectType
+		seen  = map[objectType]bool{}
+	)
+	for _, entry := range list(handling["objectType"]) {
+		definition, _ := entry.(map[string]any)
+		// midPoint's defaults for an object type that names neither
+		found := objectType{kind: "account", intent: "default"}
+		if kind := text(definition, "kind"); kind != "" {
+			found.kind = kind
+		}
+		if intent := text(definition, "intent"); intent != "" {
+			found.intent = intent
+		}
+		if !seen[found] {
+			seen[found] = true
+			types = append(types, found)
+		}
+	}
+	return types, true
+}
+
 func (c resourceCollector) Collect(ctx context.Context) ([]Sample, error) {
 	found, err := resources(ctx, c.client, "resources")
 	if err != nil {
@@ -219,7 +254,9 @@ func (c taskCollector) Collect(ctx context.Context) ([]Sample, error) {
 				"End of the last run of the task, whatever its result. For a recurring task, now minus this value is how overdue it is.", finish, "task", name))
 		}
 		if hasStart && hasFinish && finish >= start {
-			samples = append(samples, gauge("midpoint_task_last_run_duration_seconds", "Duration of the last finished run of the task.", finish-start, "task", name))
+			// the timestamps have milliseconds; the subtraction of two large floats has noise below that
+			duration := math.Round((finish-start)*1000) / 1000
+			samples = append(samples, gauge("midpoint_task_last_run_duration_seconds", "Duration of the last finished run of the task.", duration, "task", name))
 		}
 		if progress, ok := number(task, "progress"); ok {
 			samples = append(samples, gauge("midpoint_task_progress", "Progress counter of the task. It starts from zero in every run, so it is a gauge.", progress, "task", name))
@@ -276,9 +313,21 @@ type inventoryCollector struct {
 	client      *Client
 	types       []string
 	shadowKinds []string
+	// undefined remembers what a resource refused to count because it has no object type for
+	// it, so that the question, an error in midPoint's log each time, is not asked again every
+	// round.
+	undefined map[string]time.Time
+	now       func() time.Time
 }
 
-func (inventoryCollector) Name() string { return "inventory" }
+func newInventoryCollector(client *Client, types, shadowKinds []string) *inventoryCollector {
+	return &inventoryCollector{client: client, types: types, shadowKinds: shadowKinds, undefined: map[string]time.Time{}, now: time.Now}
+}
+
+// undefinedKindRetry is how long a resource is believed that it has no such object type.
+const undefinedKindRetry = time.Hour
+
+func (*inventoryCollector) Name() string { return "inventory" }
 
 var (
 	userStatuses     = []string{"enabled", "disabled", "archived"}
@@ -287,7 +336,7 @@ var (
 
 // Collect returns what it could read together with the errors of the parts that failed: a user
 // without the right to read certification campaigns still gets the object counts.
-func (c inventoryCollector) Collect(ctx context.Context) ([]Sample, error) {
+func (c *inventoryCollector) Collect(ctx context.Context) ([]Sample, error) {
 	const collector = "inventory"
 	var (
 		samples  []Sample
@@ -328,8 +377,29 @@ func (c inventoryCollector) Collect(ctx context.Context) ([]Sample, error) {
 	}
 	for _, resource := range found {
 		name, oid := text(resource, "name"), text(resource, "oid")
-		for _, kind := range c.shadowKinds {
-			shadows, stop := c.shadows(ctx, name, oid, kind)
+		types, known := definedTypes(resource)
+		if !known {
+			// The object types are hidden from this user. Ask by kind alone, which midPoint
+			// answers for the kinds that have a default object type.
+			for _, kind := range c.shadowKinds {
+				types = append(types, objectType{kind: kind})
+			}
+		}
+		for _, found := range types {
+			if !slices.Contains(c.shadowKinds, found.kind) {
+				continue
+			}
+			key := oid + "/" + found.kind + "/" + found.intent
+			if asked, ok := c.undefined[key]; ok && c.now().Sub(asked) < undefinedKindRetry {
+				continue
+			}
+			shadows, stop := c.shadows(ctx, name, oid, found)
+			var refused *StatusError
+			if errors.As(stop, &refused) && strings.Contains(refused.Body, "No object type definition") {
+				c.undefined[key] = c.now()
+				continue
+			}
+			delete(c.undefined, key)
 			samples = append(samples, shadows...)
 			if stop != nil && fail("shadows of "+name, stop) {
 				return samples, errors.Join(failures...)
@@ -346,20 +416,31 @@ func (c inventoryCollector) Collect(ctx context.Context) ([]Sample, error) {
 	return samples, errors.Join(failures...)
 }
 
-// shadows counts the shadows of one kind on one resource. The search names the resource and the
-// kind and uses noFetch, so midPoint answers from the repository and does not contact the resource.
-func (c inventoryCollector) shadows(ctx context.Context, name, oid, kind string) ([]Sample, error) {
+// quoted writes a value as a string literal of midPoint's query language.
+func quoted(value string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(value) + `"`
+}
+
+// shadows counts the shadows of one object type on one resource. The search names the resource,
+// the kind and the intent and uses noFetch, so midPoint answers from the repository and does not
+// contact the resource. Without an intent midPoint counts the whole kind, which it can do only
+// when the kind has a default object type.
+func (c *inventoryCollector) shadows(ctx context.Context, name, oid string, of objectType) ([]Sample, error) {
 	const (
-		totalHelp     = "Shadows (resource objects midPoint knows about) by resource and kind, dead ones included."
+		totalHelp     = "Shadows (resource objects midPoint knows about) by resource and object type (kind and intent), dead ones included."
 		deadHelp      = "Dead shadows: the resource object is gone, midPoint keeps the record for a while. Many of them mean deletions that were not expected."
 		situationHelp = "Shadows by synchronization situation. linked is the healthy state; unlinked, unmatched and disputed are accounts midPoint could not assign to an owner; deleted waits for cleanup."
 	)
-	base := fmt.Sprintf(`resourceRef matches (oid = "%s") and kind = "%s"`, oid, kind)
+	base := fmt.Sprintf(`resourceRef matches (oid = %s) and kind = %s`, quoted(oid), quoted(of.kind))
+	if of.intent != "" {
+		base += " and intent = " + quoted(of.intent)
+	}
+	labels := []string{"resource", name, "kind", of.kind, "intent", of.intent}
 	total, err := c.client.Count(ctx, "inventory", "shadows", base, "noFetch")
 	if err != nil {
 		return nil, err
 	}
-	samples := []Sample{gauge("midpoint_shadows", totalHelp, total, "resource", name, "kind", kind)}
+	samples := []Sample{gauge("midpoint_shadows", totalHelp, total, labels...)}
 	dead := 0.0
 	counts := map[string]float64{}
 	if total > 0 { // nothing to break down otherwise; saves six searches per empty kind
@@ -374,15 +455,15 @@ func (c inventoryCollector) shadows(ctx context.Context, name, oid, kind string)
 			counts[situation] = count
 		}
 	}
-	samples = append(samples, gauge("midpoint_shadows_dead", deadHelp, dead, "resource", name, "kind", kind))
+	samples = append(samples, gauge("midpoint_shadows_dead", deadHelp, dead, labels...))
 	for _, situation := range shadowSituations {
-		samples = append(samples, gauge("midpoint_shadows_by_situation", situationHelp, counts[situation], "resource", name, "kind", kind, "situation", situation))
+		samples = append(samples, gauge("midpoint_shadows_by_situation", situationHelp, counts[situation], append(labels[:len(labels):len(labels)], "situation", situation)...))
 	}
 	return samples, nil
 }
 
 // cases reads the open cases (approvals, manual provisioning, correlation) and their work items.
-func (c inventoryCollector) cases(ctx context.Context) ([]Sample, error) {
+func (c *inventoryCollector) cases(ctx context.Context) ([]Sample, error) {
 	const limit = 1000
 	open, err := c.client.Count(ctx, "inventory", "cases", `state = "open"`, "")
 	if err != nil {
@@ -420,7 +501,7 @@ func (c inventoryCollector) cases(ctx context.Context) ([]Sample, error) {
 const workItemsHelp = "Open work items in open cases: decisions that wait for a person. Read from the first 1000 open cases."
 
 // campaigns counts the access certification campaigns by state.
-func (c inventoryCollector) campaigns(ctx context.Context) ([]Sample, error) {
+func (c *inventoryCollector) campaigns(ctx context.Context) ([]Sample, error) {
 	campaigns, err := c.client.Search(ctx, "inventory", "accessCertificationCampaigns", "", 1000, "")
 	if err != nil {
 		return nil, err
