@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Role for the user midpoint-exporter reads midPoint as. Import it (Import object in the GUI, or
+  POST the JSON twin of this file to /ws/rest/roles), create a user, assign the role to it and set
+  its password. The same content as role-metrics-exporter.json.
+-->
+<role xmlns="http://midpoint.evolveum.com/xml/ns/public/common/common-3"
+      oid="a46f2f0c-6525-40de-9863-d38bd1e95a3c">
+    <name>Metrics exporter</name>
+    <description>Read-only access for midpoint-exporter (https://github.com/lukas-pastva/midpoint-exporter): the actuator metrics and, through the REST API, the items of the objects the exporter turns into metrics. No write authorization, no raw access, no system configuration.</description>
+    <authorization>
+        <name>actuator</name>
+        <!-- /actuator/metrics and /actuator/info; /actuator/health needs no authorization -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-actuator-3#metrics</action>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-actuator-3#info</action>
+    </authorization>
+    <authorization>
+        <name>rest</name>
+        <!-- GET self, GET of a collection (nodes, resources) and POST .../search; nothing that writes -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-rest-3#getSelf</action>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-rest-3#getObjects</action>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-rest-3#searchObjects</action>
+    </authorization>
+    <authorization>
+        <name>read-self</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <special>self</special>
+        </object>
+        <item>name</item>
+    </authorization>
+    <authorization>
+        <name>read-nodes</name>
+        <!-- Not the whole node: it also holds the secret the nodes authenticate to each other with. -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>NodeType</type>
+        </object>
+        <item>name</item>
+        <item>hostname</item>
+        <item>operationalState</item>
+        <item>executionState</item>
+        <item>errorState</item>
+        <item>lastCheckInTime</item>
+        <item>build</item>
+        <item>clustered</item>
+    </authorization>
+    <authorization>
+        <name>read-resources</name>
+        <!-- Not the whole resource: its connector configuration holds credentials. -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>ResourceType</type>
+        </object>
+        <item>name</item>
+        <item>operationalState</item>
+        <item>administrativeOperationalState</item>
+        <item>abstract</item>
+        <item>template</item>
+    </authorization>
+    <authorization>
+        <name>read-tasks</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>TaskType</type>
+        </object>
+        <item>name</item>
+        <item>parent</item>
+        <item>executionState</item>
+        <item>schedulingState</item>
+        <item>resultStatus</item>
+        <item>lastRunStartTimestamp</item>
+        <item>lastRunFinishTimestamp</item>
+        <item>progress</item>
+        <item>schedule</item>
+        <item>activityState</item>
+    </authorization>
+    <authorization>
+        <name>read-users</name>
+        <!-- Enough to count users by status. No personal data. -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>UserType</type>
+        </object>
+        <item>name</item>
+        <item>activation/effectiveStatus</item>
+    </authorization>
+    <authorization>
+        <name>read-roles</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>RoleType</type>
+        </object>
+        <item>name</item>
+    </authorization>
+    <authorization>
+        <name>read-orgs</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>OrgType</type>
+        </object>
+        <item>name</item>
+    </authorization>
+    <authorization>
+        <name>read-services</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>ServiceType</type>
+        </object>
+        <item>name</item>
+    </authorization>
+    <authorization>
+        <name>read-archetypes</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>ArchetypeType</type>
+        </object>
+        <item>name</item>
+    </authorization>
+    <authorization>
+        <name>read-shadows</name>
+        <!-- Enough to count shadows by resource, kind and situation. No attributes of the accounts. -->
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>ShadowType</type>
+        </object>
+        <item>name</item>
+        <item>resourceRef</item>
+        <item>kind</item>
+        <item>dead</item>
+        <item>synchronizationSituation</item>
+    </authorization>
+    <authorization>
+        <name>read-cases</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>CaseType</type>
+        </object>
+        <item>name</item>
+        <item>state</item>
+        <item>workItem</item>
+    </authorization>
+    <authorization>
+        <name>read-campaigns</name>
+        <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
+        <object>
+            <type>AccessCertificationCampaignType</type>
+        </object>
+        <item>name</item>
+        <item>state</item>
+    </authorization>
+</role>

@@ -1,0 +1,146 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "midpoint-exporter.fullname" . }}
+  labels:
+    {{- include "midpoint-exporter.labels" . | nindent 4 }}
+spec:
+  # One: two exporters would only double the requests to midPoint and the pushed samples.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "midpoint-exporter.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "midpoint-exporter.selectorLabels" . | nindent 8 }}
+        {{- with .Values.podLabels }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: exporter
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          {{- with .Values.extraArgs }}
+          args:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: MIDPOINT_URL
+              value: {{ required "midpoint.url is required" .Values.midpoint.url | quote }}
+            - name: MIDPOINT_USERNAME
+              {{- if .Values.midpoint.usernameKey }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "midpoint.existingSecret is required" .Values.midpoint.existingSecret }}
+                  key: {{ .Values.midpoint.usernameKey }}
+              {{- else }}
+              value: {{ .Values.midpoint.username | quote }}
+              {{- end }}
+            - name: MIDPOINT_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "midpoint.existingSecret is required: the Secret with the password of the exporter's user" .Values.midpoint.existingSecret }}
+                  key: {{ .Values.midpoint.passwordKey }}
+            - name: MIDPOINT_TIMEOUT
+              value: {{ .Values.midpoint.timeout | quote }}
+            - name: MIDPOINT_AUTH_BACKOFF
+              value: {{ .Values.midpoint.authBackoff | quote }}
+            - name: INTERVAL
+              value: {{ .Values.interval | quote }}
+            - name: INVENTORY_INTERVAL
+              value: {{ .Values.inventoryInterval | quote }}
+            {{- with .Values.collectors }}
+            - name: COLLECTORS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            - name: LISTEN_ADDRESS
+              value: ":9740"
+            {{- if .Values.remoteWrite.url }}
+            - name: REMOTE_WRITE_URL
+              value: {{ .Values.remoteWrite.url | quote }}
+            - name: REMOTE_WRITE_QUEUE_SIZE
+              value: {{ .Values.remoteWrite.queueSize | quote }}
+            - name: REMOTE_WRITE_TIMEOUT
+              value: {{ .Values.remoteWrite.timeout | quote }}
+            {{- with .Values.remoteWrite.labels }}
+            - name: REMOTE_WRITE_LABELS
+              value: {{ include "midpoint-exporter.pairs" . | quote }}
+            {{- end }}
+            {{- with .Values.remoteWrite.headers }}
+            - name: REMOTE_WRITE_HEADERS
+              value: {{ include "midpoint-exporter.pairs" . | quote }}
+            {{- end }}
+            {{- if .Values.remoteWrite.existingSecret }}
+            {{- if .Values.remoteWrite.usernameKey }}
+            - name: REMOTE_WRITE_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.remoteWrite.existingSecret }}
+                  key: {{ .Values.remoteWrite.usernameKey }}
+            {{- end }}
+            {{- if .Values.remoteWrite.passwordKey }}
+            - name: REMOTE_WRITE_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.remoteWrite.existingSecret }}
+                  key: {{ .Values.remoteWrite.passwordKey }}
+            {{- end }}
+            {{- if .Values.remoteWrite.bearerTokenKey }}
+            - name: REMOTE_WRITE_BEARER_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.remoteWrite.existingSecret }}
+                  key: {{ .Values.remoteWrite.bearerTokenKey }}
+            {{- end }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: metrics
+              containerPort: 9740
+              protocol: TCP
+          # The probes ask the exporter, not midPoint: a midPoint that is down is something to
+          # report (midpoint_up 0), not a reason to restart the exporter.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 30
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          securityContext:
+            {{- toYaml .Values.securityContext | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

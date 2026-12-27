@@ -1,0 +1,100 @@
+image:
+  repository: ghcr.io/lukas-pastva/midpoint-exporter
+  # Defaults to the appVersion of the chart.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+midpoint:
+  # Base URL of midPoint with the context path. Inside a cluster use the Service, not the
+  # ingress: a single sign-on proxy in front of the ingress would answer with a login page.
+  url: http://midpoint:8080/midpoint
+  # User the exporter reads midPoint as; see deploy/role-metrics-exporter.xml for its role.
+  username: exporter
+  # Secret with the password of that user. Required.
+  existingSecret: ""
+  passwordKey: password
+  # Set to take the user name from the same Secret instead of `username`.
+  usernameKey: ""
+  timeout: 15s
+  # After midPoint refuses the credentials the exporter waits this long before it tries again,
+  # so that it does not keep its own account locked.
+  authBackoff: 15m
+
+# How often midPoint is read and, in push mode, how often metrics are sent.
+interval: 1m
+# How often objects are counted. Its searches are the most expensive part.
+inventoryInterval: 5m
+# Empty = all: probe, actuator, nodes, resources, tasks, inventory.
+collectors: []
+
+# Pull: Prometheus scrapes the exporter.
+service:
+  type: ClusterIP
+  port: 9740
+  annotations: {}
+
+serviceMonitor:
+  # Needs the Prometheus Operator (kube-prometheus-stack).
+  enabled: false
+  # Scraping more often than `interval` returns the same values again.
+  interval: 1m
+  scrapeTimeout: 10s
+  # Labels your Prometheus selects ServiceMonitors by, for example `release: kube-prometheus-stack`.
+  labels: {}
+  # Added to every scraped series, for example to name the midPoint instance.
+  targetLabels: {}
+
+# Push: the exporter sends the metrics itself, by Prometheus remote write. For a midPoint that
+# Prometheus cannot reach, for example in a DMZ. Pull and push can be on at the same time.
+remoteWrite:
+  # For example https://prometheus.example.com/api/v1/write. Empty = no pushing.
+  url: ""
+  # Labels added to every pushed series. `job` (midpoint) and `instance` (host of midpoint.url)
+  # are added when missing.
+  labels: {}
+  # Extra request headers, for example X-Scope-OrgID for Grafana Mimir.
+  headers: {}
+  # Secret with the credentials for the receiver; give the keys that exist in it.
+  existingSecret: ""
+  usernameKey: ""
+  passwordKey: ""
+  bearerTokenKey: ""
+  queueSize: 120
+  timeout: 30s
+
+# Further command line flags, for example ["-tasks.limit=500"].
+extraArgs: []
+extraEnv: []
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 24Mi
+  limits:
+    memory: 64Mi
+
+podAnnotations: {}
+podLabels: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+networkPolicy:
+  enabled: false
+  # Who may scrape the exporter. Empty = any pod in the cluster.
+  ingressFrom: []
+  # Where the exporter may connect to besides DNS. Empty = anywhere.
+  egressTo: []

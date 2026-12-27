@@ -1,0 +1,9 @@
+midpoint-exporter reads {{ .Values.midpoint.url }} every {{ .Values.interval }}.
+
+  Metrics:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "midpoint-exporter.fullname" . }} 9740:{{ .Values.service.port }}
+            curl -s localhost:9740/metrics | grep -E '^midpoint_(up|exporter_collector_success)'
+{{- if .Values.remoteWrite.url }}
+  Push:     to {{ .Values.remoteWrite.url }}; see midpoint_exporter_remote_write_requests_total.
+{{- end }}
+
+If midpoint_exporter_collector_success is 0, the log of the pod says why.
