@@ -226,8 +226,11 @@ Two things about that user are worth knowing before the first night shift:
   is 1 meanwhile, and `midpoint_up` keeps working, because the health endpoint needs no login.
 - **Audit.** Every request is a login without a session. Whether midPoint writes an audit record
   for each is decided by `audit/eventRecording/recordSessionlessAccess` in the system
-  configuration. `midpoint_exporter_http_requests_total` tells how many requests there are; lower
-  `interval` or the list of meters if that is too many for your audit table.
+  configuration. With the configuration midPoint 4.11.2 starts with (no `audit` element) it does
+  not: about 200 authenticated requests of the exporter and three refused logins left no row in
+  `ma_audit_event`. If you record sessionless access, `midpoint_exporter_http_requests_total`
+  tells how many requests there are; lower `interval` or the list of meters if that is too many
+  for your audit table.
 
 ## What has been tested
 
@@ -237,11 +240,12 @@ Two things about that user are worth knowing before the first night shift:
 | The exporter, pull mode, against the public demo of midPoint (4.11.2, three resources, as its administrator) | Every collector succeeds, about 380 series, no request refused. A round takes midPoint about 60 requests and under 2 seconds; counting objects adds about 60 more every five minutes |
 | Push mode, the same demo into Prometheus 3 started with `--web.enable-remote-write-receiver` | 237 series arrive with `job`, `instance` and the extra label; nothing in the log of Prometheus. With the receiver stopped for a minute the rounds wait in the queue and arrive afterwards, in order, without a gap and without a dropped sample |
 | The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`, and every count equals the one the administrator gets (the comparison found the missing `intent` item described above). A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
-| The Helm chart | `helm lint` and `helm template`, for one midPoint and for a list of them |
+| The role with a real login: a user `exporter` with nothing but that role, on midPoint 4.11.2 in Kubernetes | All six collectors succeed, the actuator ones included (impersonation could not test those). Objects, users by status, tasks by state, shadows per object type, linked and dead shadows and open cases equal what the administrator counts at the same moment |
+| What the polling leaves in the audit, read from `ma_audit_event` of that midPoint | Nothing, with the default configuration: see *Audit* above |
+| The Helm chart | `helm lint` and `helm template`, for one midPoint and for a list of them. Installed by Argo CD with two entries in `instances`: one midPoint scraped through a `ServiceMonitor` of kube-prometheus-stack, one pushing to the remote write receiver of the same Prometheus; both arrive with the same `job` and their own `instance`, `env` and `country` |
 
-Not tested: the actuator part of the role with a real login (impersonation works for REST only),
-midPoint versions other than 4.11.2, a cluster of several nodes, and push against Grafana Mimir,
-VictoriaMetrics or Thanos.
+Not tested: midPoint versions other than 4.11.2, a cluster of several nodes, and push against
+Grafana Mimir, VictoriaMetrics or Thanos.
 
 ## Others who did this before
 
