@@ -89,7 +89,7 @@ A container image for amd64 and arm64 is at `ghcr.io/lukas-pastva/midpoint-expor
 
 ```bash
 docker run -p 9740:9740 -e MIDPOINT_URL -e MIDPOINT_USERNAME -e MIDPOINT_PASSWORD \
-    ghcr.io/lukas-pastva/midpoint-exporter:0.1.1
+    ghcr.io/lukas-pastva/midpoint-exporter:0.1.2
 ```
 
 In Kubernetes, with the chart in this repository:
@@ -168,11 +168,16 @@ for `POST /ws/rest/roles`) is a read-only role with exactly what the exporter us
 - actuator: `metrics` and `info`;
 - REST: `getSelf`, `getObjects`, `searchObjects`;
 - read of the *items* the metrics are made of, type by type. Of a user that is the name and the
-  activation status, of a shadow the resource, kind, situation and the dead flag, of a resource
+  activation status, of a shadow the resource, kind, intent, situation and the dead flag, of a resource
   the name, the operational state and the kind and intent of its object types. The role does not open the connector configuration of
   resources (it holds credentials), the node secret, account attributes or personal data.
 
 Import the role, create a user, assign the role, set a password.
+
+If you trim the role, keep every item the exporter *filters* by. midPoint does not refuse a search
+whose filter names an item the user may not read: it answers `200` with no objects, so the metric
+quietly becomes zero. Up to v0.1.1 the role lacked the `intent` of shadows and every
+`midpoint_shadows` series was 0 under it. A test (`role_test.go`) now ties the filters to the role.
 
 Two things about that user are worth knowing before the first night shift:
 
@@ -191,10 +196,10 @@ Two things about that user are worth knowing before the first night shift:
 
 | Check | Result |
 |---|---|
-| Unit tests (`go test -race ./...`): a stand-in midPoint with answers copied from 4.11.2, and a remote write receiver that decodes what it gets | 14 tests pass. They cover every collector, the quirks of midPoint's JSON, the pause after a `401`, a midPoint that is down, object types of resources, remote write encoding, external labels, staleness markers, retry, rejection and the bounded queue |
+| Unit tests (`go test -race ./...`): a stand-in midPoint with answers copied from 4.11.2, and a remote write receiver that decodes what it gets | 16 tests pass. They cover every collector, the quirks of midPoint's JSON, the pause after a `401`, a midPoint that is down, object types of resources, remote write encoding, external labels, staleness markers, retry, rejection, the bounded queue, and that the role lets the exporter read every item it filters by |
 | The exporter, pull mode, against the public demo of midPoint (4.11.2, three resources, as its administrator) | Every collector succeeds, about 380 series, no request refused. A round takes midPoint about 60 requests and under 2 seconds; counting objects adds about 60 more every five minutes |
 | Push mode, the same demo into Prometheus 3 started with `--web.enable-remote-write-receiver` | 237 series arrive with `job`, `instance` and the extra label; nothing in the log of Prometheus. With the receiver stopped for a minute the rounds wait in the queue and arrive afterwards, in order, without a gap and without a dropped sample |
-| The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`. A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
+| The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`, and every count equals the one the administrator gets (the comparison found the missing `intent` item described above). A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
 | The Helm chart | `helm lint` and `helm template` |
 
 Not tested: the actuator part of the role with a real login (impersonation works for REST only),

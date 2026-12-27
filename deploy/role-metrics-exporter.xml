@@ -122,7 +122,9 @@
     </authorization>
     <authorization>
         <name>read-shadows</name>
-        <!-- Enough to count shadows by resource, kind and situation. No attributes of the accounts. -->
+        <!-- Enough to count shadows by resource, kind, intent and situation. No attributes of the accounts.
+             Every item the exporter filters by has to be listed: midPoint answers a search whose filter names
+             an item the user may not read with 200 and no objects, so a missing item shows as zeros. -->
         <action>http://midpoint.evolveum.com/xml/ns/public/security/authorization-model-3#read</action>
         <object>
             <type>ShadowType</type>
@@ -130,6 +132,7 @@
         <item>name</item>
         <item>resourceRef</item>
         <item>kind</item>
+        <item>intent</item>
         <item>dead</item>
         <item>synchronizationSituation</item>
     </authorization>

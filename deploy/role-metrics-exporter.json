@@ -182,6 +182,7 @@
           "name",
           "resourceRef",
           "kind",
+          "intent",
           "dead",
           "synchronizationSituation"
         ]
