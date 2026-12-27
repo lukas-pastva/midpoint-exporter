@@ -121,8 +121,8 @@ func (c *Client) AuthPaused() (bool, time.Time) {
 
 // pauseAuth stops authenticated requests for the backoff period.
 //
-// midPoint locks a user after a few failed logins (three in ten minutes with the default security
-// policy), and every further attempt keeps the user locked. An exporter that keeps polling with a
+// midPoint locks a user after a few failed logins (with the default security policy of 4.11: three
+// within three minutes, locked for fifteen), and every further attempt keeps the user locked. An exporter that keeps polling with a
 // wrong or expired password therefore locks its own account for good. After a 401 the exporter
 // sends nothing that needs the credentials until the backoff has passed, then tries once.
 func (c *Client) pauseAuth() {
