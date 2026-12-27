@@ -118,7 +118,11 @@ Thanos Receive, Cortex.
   default, two hours at the default interval) and are sent oldest first. Beyond that the oldest
   are dropped and counted in `midpoint_exporter_remote_write_dropped_samples_total`. The queue
   does not survive a restart of the exporter.
-- A request the receiver refuses (4xx other than 429) is dropped, not retried.
+- A request the receiver refuses (4xx other than 429) is dropped, not retried. Prometheus
+  refuses samples that are more than about an hour older than its newest ones, so after a long
+  outage the oldest rounds of the queue are lost unless the receiver accepts late samples
+  (`storage.tsdb.out_of_order_time_window: 2h`; in kube-prometheus-stack
+  `prometheus.prometheusSpec.tsdb.outOfOrderTimeWindow`).
 - An outgoing proxy is taken from `HTTPS_PROXY` / `NO_PROXY`.
 - If you push and scrape the same exporter into one Prometheus, give the pushed series their
   own `job`, or every series exists twice.
@@ -189,6 +193,7 @@ Two things about that user are worth knowing before the first night shift:
 |---|---|
 | Unit tests (`go test -race ./...`): a stand-in midPoint with answers copied from 4.11.2, and a remote write receiver that decodes what it gets | 13 tests pass. They cover every collector, the quirks of midPoint's JSON, the pause after a `401`, a midPoint that is down, object types of resources, remote write encoding, external labels, staleness markers, retry, rejection and the bounded queue |
 | The exporter, pull mode, against the public demo of midPoint (4.11.2, three resources, as its administrator) | Every collector succeeds, about 380 series, no request refused. A round takes midPoint about 60 requests and under 2 seconds; counting objects adds about 60 more every five minutes |
+| Push mode, the same demo into Prometheus 3 started with `--web.enable-remote-write-receiver` | 237 series arrive with `job`, `instance` and the extra label; nothing in the log of Prometheus. With the receiver stopped for a minute the rounds wait in the queue and arrive afterwards, in order, without a gap and without a dropped sample |
 | The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`. A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
 | The Helm chart | `helm lint` and `helm template` |
 
