@@ -89,7 +89,7 @@ A container image for amd64 and arm64 is at `ghcr.io/lukas-pastva/midpoint-expor
 
 ```bash
 docker run -p 9740:9740 -e MIDPOINT_URL -e MIDPOINT_USERNAME -e MIDPOINT_PASSWORD \
-    ghcr.io/lukas-pastva/midpoint-exporter:0.1.2
+    ghcr.io/lukas-pastva/midpoint-exporter:0.2.0
 ```
 
 In Kubernetes, with the chart in this repository:
@@ -105,6 +105,42 @@ helm install midpoint-exporter ./charts/midpoint-exporter -n midpoint \
 Point `midpoint.url` at the Service, not at the ingress: a single sign-on proxy in front of
 midPoint answers with a redirect to a login page, which the exporter reports as a failure.
 
+### Several midPoints
+
+One exporter reads one midPoint. For a fleet, run one exporter per midPoint and tell them apart
+by labels: `instance` names the midPoint, free labels such as `env` and `country` group them.
+The chart does it from one list. It puts the same labels on scraped and on pushed series, so a
+dashboard does not have to know which way a given midPoint delivers:
+
+```yaml
+serviceMonitor:
+  enabled: true                       # what the midPoints have in common goes to the top level
+instances:
+  - name: prod-sk
+    instance: midpoint.example.sk
+    labels: {env: prod, country: sk}
+    midpoint:
+      url: http://midpoint.midpoint.svc:8080/midpoint
+      existingSecret: midpoint-exporter-prod-sk
+  - name: test-cz                     # Prometheus cannot reach this one: it pushes
+    instance: midpoint-test.example.cz
+    labels: {env: test, country: cz}
+    midpoint:
+      url: https://midpoint-test.example.cz/midpoint
+      existingSecret: midpoint-exporter-test-cz
+    serviceMonitor:
+      enabled: false
+    remoteWrite:
+      url: https://prometheus.example.com/api/v1/write
+```
+
+Every entry becomes its own Deployment, so a slow or locked midPoint does not hold the others
+back, and each has its own Secret. An exporter that runs next to a midPoint in a DMZ, outside
+this cluster, gets the same labels through `REMOTE_WRITE_LABELS=instance=...,env=...,country=...`.
+
+The dashboards in [midpoint-grafana-dashboards](https://github.com/lukas-pastva/midpoint-grafana-dashboards)
+have a fleet view of all midPoints and filter by `env` and `country`.
+
 ### Push mode
 
 The receiver is anything that accepts Prometheus remote write 1.0: Prometheus started with
@@ -113,7 +149,8 @@ The receiver is anything that accepts Prometheus remote write 1.0: Prometheus st
 Thanos Receive, Cortex.
 
 - A pushed series has nobody to label it, so the exporter adds `job` (default `midpoint`) and
-  `instance` (default: the host of `MIDPOINT_URL`); set your own with `REMOTE_WRITE_LABELS`.
+  `instance` (default: the host of `MIDPOINT_URL`); set your own, and labels such as `env`, with
+  `REMOTE_WRITE_LABELS`. The chart sets them from `job`, `instance` and `labels`.
 - While the receiver is unreachable, rounds wait in memory (`remote-write.queue-size`, 120 by
   default, two hours at the default interval) and are sent oldest first. Beyond that the oldest
   are dropped and counted in `midpoint_exporter_remote_write_dropped_samples_total`. The queue
@@ -200,7 +237,7 @@ Two things about that user are worth knowing before the first night shift:
 | The exporter, pull mode, against the public demo of midPoint (4.11.2, three resources, as its administrator) | Every collector succeeds, about 380 series, no request refused. A round takes midPoint about 60 requests and under 2 seconds; counting objects adds about 60 more every five minutes |
 | Push mode, the same demo into Prometheus 3 started with `--web.enable-remote-write-receiver` | 237 series arrive with `job`, `instance` and the extra label; nothing in the log of Prometheus. With the receiver stopped for a minute the rounds wait in the queue and arrive afterwards, in order, without a gap and without a dropped sample |
 | The role in `deploy/`, on midPoint 4.11.2: imported as JSON and as XML, assigned to a test user, and every REST request of the exporter sent as that user (`Switch-To-Principal`) | All answered `200`, and every count equals the one the administrator gets (the comparison found the missing `intent` item described above). A node comes back without its secret; a resource with its name, state and the kind and intent of its object types, without its configuration; a change, a raw read and the system configuration answer `403` |
-| The Helm chart | `helm lint` and `helm template` |
+| The Helm chart | `helm lint` and `helm template`, for one midPoint and for a list of them |
 
 Not tested: the actuator part of the role with a real login (impersonation works for REST only),
 midPoint versions other than 4.11.2, a cluster of several nodes, and push against Grafana Mimir,

@@ -1,20 +1,22 @@
-{{- if .Values.networkPolicy.enabled }}
+{{- define "midpoint-exporter.networkpolicy" -}}
+---
+{{- if .cfg.networkPolicy.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
-  name: {{ include "midpoint-exporter.fullname" . }}
+  name: {{ include "midpoint-exporter.instance.fullname" . }}
   labels:
-    {{- include "midpoint-exporter.labels" . | nindent 4 }}
+    {{- include "midpoint-exporter.instance.labels" . | nindent 4 }}
 spec:
   podSelector:
     matchLabels:
-      {{- include "midpoint-exporter.selectorLabels" . | nindent 6 }}
+      {{- include "midpoint-exporter.instance.selectorLabels" . | nindent 6 }}
   policyTypes: [Ingress, Egress]
   ingress:
     - ports:
         - port: metrics
           protocol: TCP
-      {{- with .Values.networkPolicy.ingressFrom }}
+      {{- with .cfg.networkPolicy.ingressFrom }}
       from:
         {{- toYaml . | nindent 8 }}
       {{- end }}
@@ -25,10 +27,12 @@ spec:
           protocol: UDP
         - port: 53
           protocol: TCP
-    {{- if .Values.networkPolicy.egressTo }}
+    {{- if .cfg.networkPolicy.egressTo }}
     - to:
-        {{- toYaml .Values.networkPolicy.egressTo | nindent 8 }}
+        {{- toYaml .cfg.networkPolicy.egressTo | nindent 8 }}
     {{- else }}
     - {}
     {{- end }}
 {{- end }}
+{{- end -}}
+{{ include "midpoint-exporter.each" (dict "root" . "template" "midpoint-exporter.networkpolicy") }}

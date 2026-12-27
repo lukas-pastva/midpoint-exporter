@@ -27,6 +27,11 @@ jobs:
           helm template test charts/midpoint-exporter --set midpoint.existingSecret=x \
             --set serviceMonitor.enabled=true --set networkPolicy.enabled=true \
             --set remoteWrite.url=https://prometheus.example.com/api/v1/write > /dev/null
+          # several midPoints from one release: one scraped, one pushing
+          helm template test charts/midpoint-exporter --set networkPolicy.enabled=true \
+            --set 'instances[0].name=a,instances[0].midpoint.existingSecret=a,instances[0].labels.env=prod,instances[0].serviceMonitor.enabled=true' \
+            --set 'instances[1].name=b,instances[1].midpoint.existingSecret=b,instances[1].midpoint.url=https://midpoint.example.com/midpoint' \
+            --set 'instances[1].remoteWrite.url=https://prometheus.example.com/api/v1/write' | grep -c '^kind: Deployment' | grep -qx 2
 
   image:
     needs: test

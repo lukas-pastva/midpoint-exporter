@@ -21,6 +21,20 @@ midpoint:
   # so that it does not keep its own account locked.
   authBackoff: 15m
 
+# What tells one midPoint from another in Prometheus. All three are put on every series, the
+# same way whether the series are scraped or pushed.
+#
+# Free labels to group midPoints by, for example env: prod and country: sk. The dashboards
+# (github.com/lukas-pastva/midpoint-grafana-dashboards) filter by `env` and `country` and by any
+# other label through ad hoc filters. A value must not contain a comma.
+labels: {}
+# The label `instance`: the name of this midPoint in dashboards and alerts. Defaults to the host
+# of midpoint.url, which for a Service inside the cluster is not a name anybody knows: set it.
+instance: ""
+# The label `job`. One value for the whole fleet keeps dashboards and alerts simple. Empty = do
+# not set it: scraped series then carry the name of the Service, pushed ones `midpoint`.
+job: midpoint
+
 # How often midPoint is read and, in push mode, how often metrics are sent.
 interval: 1m
 # How often objects are counted. Its searches are the most expensive part.
@@ -42,7 +56,7 @@ serviceMonitor:
   scrapeTimeout: 10s
   # Labels your Prometheus selects ServiceMonitors by, for example `release: kube-prometheus-stack`.
   labels: {}
-  # Added to every scraped series, for example to name the midPoint instance.
+  # Further labels for the scraped series only; they win over `labels`, `instance` and `job`.
   targetLabels: {}
 
 # Push: the exporter sends the metrics itself, by Prometheus remote write. For a midPoint that
@@ -50,8 +64,7 @@ serviceMonitor:
 remoteWrite:
   # For example https://prometheus.example.com/api/v1/write. Empty = no pushing.
   url: ""
-  # Labels added to every pushed series. `job` (midpoint) and `instance` (host of midpoint.url)
-  # are added when missing.
+  # Further labels for the pushed series only; they win over `labels`, `instance` and `job`.
   labels: {}
   # Extra request headers, for example X-Scope-OrgID for Grafana Mimir.
   headers: {}
@@ -98,3 +111,26 @@ networkPolicy:
   ingressFrom: []
   # Where the exporter may connect to besides DNS. Empty = anywhere.
   egressTo: []
+
+# Several midPoints from one release. Every entry gets its own exporter (Deployment, Service,
+# ServiceMonitor, NetworkPolicy), named <release>-<name>. An entry may set any key of this file
+# except `instances`; what it leaves out comes from the values above, so put there what the
+# midPoints have in common and here what differs: the URL, the Secret, the labels, and whether
+# this one is scraped or pushes.
+instances: []
+# - name: prod-sk
+#   instance: midpoint.example.sk
+#   labels: {env: prod, country: sk}
+#   midpoint:
+#     url: http://midpoint.midpoint.svc:8080/midpoint
+#     existingSecret: midpoint-exporter-prod-sk
+#   serviceMonitor:
+#     enabled: true
+# - name: test-cz            # behind a firewall: it pushes
+#   instance: midpoint-test.example.cz
+#   labels: {env: test, country: cz}
+#   midpoint:
+#     url: https://midpoint-test.example.cz/midpoint
+#     existingSecret: midpoint-exporter-test-cz
+#   remoteWrite:
+#     url: https://prometheus.example.com/api/v1/write

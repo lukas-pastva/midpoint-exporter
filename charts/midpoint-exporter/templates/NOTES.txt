@@ -1,9 +1,18 @@
-midpoint-exporter reads {{ .Values.midpoint.url }} every {{ .Values.interval }}.
+{{- define "midpoint-exporter.note" -}}
+{{ include "midpoint-exporter.instance.fullname" . }} reads {{ .cfg.midpoint.url }} every {{ .cfg.interval }}
+  ({{ include "midpoint-exporter.pairs" (include "midpoint-exporter.seriesLabels" . | fromYaml) }})
+  {{- if .cfg.serviceMonitor.enabled }}
+  pull: a ServiceMonitor lets Prometheus scrape it
+  {{- end }}
+  {{- if .cfg.remoteWrite.url }}
+  push: to {{ .cfg.remoteWrite.url }}
+  {{- end }}
+{{- end -}}
+{{ include "midpoint-exporter.each" (dict "root" . "template" "midpoint-exporter.note") }}
 
-  Metrics:  kubectl -n {{ .Release.Namespace }} port-forward svc/{{ include "midpoint-exporter.fullname" . }} 9740:{{ .Values.service.port }}
-            curl -s localhost:9740/metrics | grep -E '^midpoint_(up|exporter_collector_success)'
-{{- if .Values.remoteWrite.url }}
-  Push:     to {{ .Values.remoteWrite.url }}; see midpoint_exporter_remote_write_requests_total.
-{{- end }}
+Look at what an exporter reports:
+
+  kubectl -n {{ .Release.Namespace }} port-forward svc/<name from above> 9740:{{ .Values.service.port }}
+  curl -s localhost:9740/metrics | grep -E '^midpoint_(up|exporter_collector_success)'
 
 If midpoint_exporter_collector_success is 0, the log of the pod says why.

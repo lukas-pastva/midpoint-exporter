@@ -1,9 +1,11 @@
+{{- define "midpoint-exporter.deployment" -}}
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: {{ include "midpoint-exporter.fullname" . }}
+  name: {{ include "midpoint-exporter.instance.fullname" . }}
   labels:
-    {{- include "midpoint-exporter.labels" . | nindent 4 }}
+    {{- include "midpoint-exporter.instance.labels" . | nindent 4 }}
 spec:
   # One: two exporters would only double the requests to midPoint and the pushed samples.
   replicas: 1
@@ -11,105 +13,103 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      {{- include "midpoint-exporter.selectorLabels" . | nindent 6 }}
+      {{- include "midpoint-exporter.instance.selectorLabels" . | nindent 6 }}
   template:
     metadata:
       labels:
-        {{- include "midpoint-exporter.selectorLabels" . | nindent 8 }}
-        {{- with .Values.podLabels }}
+        {{- include "midpoint-exporter.instance.selectorLabels" . | nindent 8 }}
+        {{- with .cfg.podLabels }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
-      {{- with .Values.podAnnotations }}
+      {{- with .cfg.podAnnotations }}
       annotations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
     spec:
       automountServiceAccountToken: false
-      {{- with .Values.imagePullSecrets }}
+      {{- with .cfg.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       securityContext:
-        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+        {{- toYaml .cfg.podSecurityContext | nindent 8 }}
       containers:
         - name: exporter
-          image: "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"
-          imagePullPolicy: {{ .Values.image.pullPolicy }}
-          {{- with .Values.extraArgs }}
+          image: "{{ .cfg.image.repository }}:{{ .cfg.image.tag | default .root.Chart.AppVersion }}"
+          imagePullPolicy: {{ .cfg.image.pullPolicy }}
+          {{- with .cfg.extraArgs }}
           args:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           env:
             - name: MIDPOINT_URL
-              value: {{ required "midpoint.url is required" .Values.midpoint.url | quote }}
+              value: {{ required "midpoint.url is required" .cfg.midpoint.url | quote }}
             - name: MIDPOINT_USERNAME
-              {{- if .Values.midpoint.usernameKey }}
+              {{- if .cfg.midpoint.usernameKey }}
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "midpoint.existingSecret is required" .Values.midpoint.existingSecret }}
-                  key: {{ .Values.midpoint.usernameKey }}
+                  name: {{ required "midpoint.existingSecret is required" .cfg.midpoint.existingSecret }}
+                  key: {{ .cfg.midpoint.usernameKey }}
               {{- else }}
-              value: {{ .Values.midpoint.username | quote }}
+              value: {{ .cfg.midpoint.username | quote }}
               {{- end }}
             - name: MIDPOINT_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ required "midpoint.existingSecret is required: the Secret with the password of the exporter's user" .Values.midpoint.existingSecret }}
-                  key: {{ .Values.midpoint.passwordKey }}
+                  name: {{ required "midpoint.existingSecret is required: the Secret with the password of the exporter's user" .cfg.midpoint.existingSecret }}
+                  key: {{ .cfg.midpoint.passwordKey }}
             - name: MIDPOINT_TIMEOUT
-              value: {{ .Values.midpoint.timeout | quote }}
+              value: {{ .cfg.midpoint.timeout | quote }}
             - name: MIDPOINT_AUTH_BACKOFF
-              value: {{ .Values.midpoint.authBackoff | quote }}
+              value: {{ .cfg.midpoint.authBackoff | quote }}
             - name: INTERVAL
-              value: {{ .Values.interval | quote }}
+              value: {{ .cfg.interval | quote }}
             - name: INVENTORY_INTERVAL
-              value: {{ .Values.inventoryInterval | quote }}
-            {{- with .Values.collectors }}
+              value: {{ .cfg.inventoryInterval | quote }}
+            {{- with .cfg.collectors }}
             - name: COLLECTORS
               value: {{ join "," . | quote }}
             {{- end }}
             - name: LISTEN_ADDRESS
               value: ":9740"
-            {{- if .Values.remoteWrite.url }}
+            {{- if .cfg.remoteWrite.url }}
             - name: REMOTE_WRITE_URL
-              value: {{ .Values.remoteWrite.url | quote }}
+              value: {{ .cfg.remoteWrite.url | quote }}
             - name: REMOTE_WRITE_QUEUE_SIZE
-              value: {{ .Values.remoteWrite.queueSize | quote }}
+              value: {{ .cfg.remoteWrite.queueSize | quote }}
             - name: REMOTE_WRITE_TIMEOUT
-              value: {{ .Values.remoteWrite.timeout | quote }}
-            {{- with .Values.remoteWrite.labels }}
+              value: {{ .cfg.remoteWrite.timeout | quote }}
             - name: REMOTE_WRITE_LABELS
-              value: {{ include "midpoint-exporter.pairs" . | quote }}
-            {{- end }}
-            {{- with .Values.remoteWrite.headers }}
+              value: {{ include "midpoint-exporter.pairs" (mergeOverwrite (include "midpoint-exporter.seriesLabels" . | fromYaml) (.cfg.remoteWrite.labels | default dict)) | quote }}
+            {{- with .cfg.remoteWrite.headers }}
             - name: REMOTE_WRITE_HEADERS
               value: {{ include "midpoint-exporter.pairs" . | quote }}
             {{- end }}
-            {{- if .Values.remoteWrite.existingSecret }}
-            {{- if .Values.remoteWrite.usernameKey }}
+            {{- if .cfg.remoteWrite.existingSecret }}
+            {{- if .cfg.remoteWrite.usernameKey }}
             - name: REMOTE_WRITE_USERNAME
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.remoteWrite.existingSecret }}
-                  key: {{ .Values.remoteWrite.usernameKey }}
+                  name: {{ .cfg.remoteWrite.existingSecret }}
+                  key: {{ .cfg.remoteWrite.usernameKey }}
             {{- end }}
-            {{- if .Values.remoteWrite.passwordKey }}
+            {{- if .cfg.remoteWrite.passwordKey }}
             - name: REMOTE_WRITE_PASSWORD
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.remoteWrite.existingSecret }}
-                  key: {{ .Values.remoteWrite.passwordKey }}
+                  name: {{ .cfg.remoteWrite.existingSecret }}
+                  key: {{ .cfg.remoteWrite.passwordKey }}
             {{- end }}
-            {{- if .Values.remoteWrite.bearerTokenKey }}
+            {{- if .cfg.remoteWrite.bearerTokenKey }}
             - name: REMOTE_WRITE_BEARER_TOKEN
               valueFrom:
                 secretKeyRef:
-                  name: {{ .Values.remoteWrite.existingSecret }}
-                  key: {{ .Values.remoteWrite.bearerTokenKey }}
+                  name: {{ .cfg.remoteWrite.existingSecret }}
+                  key: {{ .cfg.remoteWrite.bearerTokenKey }}
             {{- end }}
             {{- end }}
             {{- end }}
-            {{- with .Values.extraEnv }}
+            {{- with .cfg.extraEnv }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
           ports:
@@ -129,18 +129,20 @@ spec:
               port: metrics
             periodSeconds: 10
           securityContext:
-            {{- toYaml .Values.securityContext | nindent 12 }}
+            {{- toYaml .cfg.securityContext | nindent 12 }}
           resources:
-            {{- toYaml .Values.resources | nindent 12 }}
-      {{- with .Values.nodeSelector }}
+            {{- toYaml .cfg.resources | nindent 12 }}
+      {{- with .cfg.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.tolerations }}
+      {{- with .cfg.tolerations }}
       tolerations:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      {{- with .Values.affinity }}
+      {{- with .cfg.affinity }}
       affinity:
         {{- toYaml . | nindent 8 }}
       {{- end }}
+{{- end -}}
+{{ include "midpoint-exporter.each" (dict "root" . "template" "midpoint-exporter.deployment") }}

@@ -1,19 +1,23 @@
+{{- define "midpoint-exporter.service" -}}
+---
 apiVersion: v1
 kind: Service
 metadata:
-  name: {{ include "midpoint-exporter.fullname" . }}
+  name: {{ include "midpoint-exporter.instance.fullname" . }}
   labels:
-    {{- include "midpoint-exporter.labels" . | nindent 4 }}
-  {{- with .Values.service.annotations }}
+    {{- include "midpoint-exporter.instance.labels" . | nindent 4 }}
+  {{- with .cfg.service.annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
 spec:
-  type: {{ .Values.service.type }}
+  type: {{ .cfg.service.type }}
   ports:
     - name: metrics
-      port: {{ .Values.service.port }}
+      port: {{ .cfg.service.port }}
       targetPort: metrics
       protocol: TCP
   selector:
-    {{- include "midpoint-exporter.selectorLabels" . | nindent 4 }}
+    {{- include "midpoint-exporter.instance.selectorLabels" . | nindent 4 }}
+{{- end -}}
+{{ include "midpoint-exporter.each" (dict "root" . "template" "midpoint-exporter.service") }}
