@@ -89,8 +89,24 @@ A container image for amd64 and arm64 is at `ghcr.io/lukas-pastva/midpoint-expor
 
 ```bash
 docker run -p 9740:9740 -e MIDPOINT_URL -e MIDPOINT_USERNAME -e MIDPOINT_PASSWORD \
-    ghcr.io/lukas-pastva/midpoint-exporter:0.2.0
+    ghcr.io/lukas-pastva/midpoint-exporter:0.2.1
 ```
+
+On a plain server, without containers: every
+[release](https://github.com/lukas-pastva/midpoint-exporter/releases) carries the binary for
+Linux (amd64 and arm64) with its checksums. The archive also holds the role for midPoint and a
+systemd unit, `midpoint-exporter.service`, whose first lines say which files it expects:
+
+```bash
+v=0.2.1
+curl -fsSLO https://github.com/lukas-pastva/midpoint-exporter/releases/download/v$v/midpoint-exporter-$v.linux-amd64.tar.gz
+curl -fsSL https://github.com/lukas-pastva/midpoint-exporter/releases/download/v$v/sha256sums.txt | sha256sum -c --ignore-missing
+tar xzf midpoint-exporter-$v.linux-amd64.tar.gz
+install -m 0755 midpoint-exporter-$v.linux-amd64/midpoint-exporter /usr/local/bin/
+```
+
+A playbook that does this, next to midPoint itself, is in
+[midpoint-ansible](https://github.com/lukas-pastva/midpoint-ansible).
 
 In Kubernetes, with the chart in this repository:
 
@@ -268,6 +284,8 @@ go test -race ./...
 go build -ldflags "-X main.version=$(git describe --tags --always)" .
 docker build --build-arg VERSION=dev -t midpoint-exporter .
 ```
+
+A tag `v*` makes the CI publish the container image and a release with the Linux binaries.
 
 ## Licence
 

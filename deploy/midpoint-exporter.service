@@ -1,0 +1,41 @@
+# systemd unit for the exporter on a plain server.
+#
+#   /usr/local/bin/midpoint-exporter              the binary from the release archive
+#   /etc/midpoint-exporter/midpoint-exporter.env  settings (MIDPOINT_URL=..., see the README), no secrets
+#   /etc/midpoint-exporter/midpoint-password      the password of the midPoint user, readable by the
+#                                                 group midpoint-exporter only (MIDPOINT_PASSWORD_FILE)
+#
+#   useradd --system --no-create-home --shell /sbin/nologin midpoint-exporter
+[Unit]
+Description=Prometheus exporter for midPoint
+Documentation=https://github.com/lukas-pastva/midpoint-exporter
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=midpoint-exporter
+Group=midpoint-exporter
+EnvironmentFile=/etc/midpoint-exporter/midpoint-exporter.env
+ExecStart=/usr/local/bin/midpoint-exporter
+Restart=on-failure
+RestartSec=10s
+
+# The exporter talks to the network and reads one password file. It needs nothing else.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+CapabilityBoundingSet=
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target
